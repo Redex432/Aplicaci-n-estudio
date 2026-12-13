@@ -1,6 +1,8 @@
 import {
-  load, save, uid, todayStr, daysBetween, SUBJECT_COLORS, exportJson, importJson, resetAll
+  load, save, uid, todayStr, daysBetween, SUBJECT_COLORS, exportJson, importJson, resetAll, fromProgressCode, toProgressCode
 } from './store.js';
+import { planWindow, generatePlan } from './planner.js';
+import { buildQuiz } from './quiz.js';
 import {
   TASK_XP, TASK_XP_LABEL, TOPIC_DONE_XP, POMO_XP, BOSS_XP,
   levelFromXp, levelProgress, ensureDaily, dailyQuests, addXp, bumpHistory,
@@ -16,6 +18,7 @@ let tab = 'dash';
 
 const TABS = [
   { id: 'dash', label: '🗺️ Aventura' },
+  { id: 'week', label: '🗓️ Semana' },
   { id: 'worlds', label: '📚 Mundos' },
   { id: 'quests', label: '⚔️ Misiones' },
   { id: 'training', label: '🧠 Entrenar' },
@@ -91,7 +94,8 @@ function renderTopbar() {
 function renderTabs() {
   const overdue = state.tasks.filter((t) => !t.done && t.due && t.due < todayStr()).length;
   const due = dueCards(state).length;
-  const badges = { training: due, quests: overdue };
+  const planToday = (state.plan || []).filter((p) => p.date === todayStr() && !p.done).length;
+  const badges = { training: due, quests: overdue, week: planToday };
   document.getElementById('tabs').replaceChildren(
     ...TABS.map((t) => {
       const btn = el('button', { class: `tab${tab === t.id ? ' active' : ''}`, type: 'button', text: t.label, onclick: () => { tab = t.id; render(); } });
@@ -503,9 +507,11 @@ function screenTraining() {
   let sub = screenTraining.sub || 'pomo';
   const switcher = el('div', { class: 'subtabs' },
     el('button', { class: `subtab${sub === 'pomo' ? ' active' : ''}`, type: 'button', text: '⏳ Pomodoro', onclick: () => { screenTraining.sub = 'pomo'; render(); } }),
-    el('button', { class: `subtab${sub === 'dojo' ? ' active' : ''}`, type: 'button', text: '🃏 Dojo', onclick: () => { screenTraining.sub = 'dojo'; render(); } })
+    el('button', { class: `subtab${sub === 'dojo' ? ' active' : ''}`, type: 'button', text: '🃏 Dojo', onclick: () => { screenTraining.sub = 'dojo'; render(); } }),
+    el('button', { class: `subtab${sub === 'examen' ? ' active' : ''}`, type: 'button', text: '📝 Examen', onclick: () => { screenTraining.sub = 'examen'; render(); } })
   );
-  return [switcher, sub === 'pomo' ? pomodoroSection() : dojoSection()];
+  const sections = { pomo: pomodoroSection, dojo: dojoSection, examen: quizSection };
+  return [switcher, sections[sub]()];
 }
 
 /* ---------- jefes ---------- */
@@ -599,6 +605,234 @@ function screenAchievements() {
   )];
 }
 
+/* ---------- semana / planificador ---------- */
+
+function dayLabel(date) {
+  const left = daysUntil(date);
+  if (left === 0) return 'HOY';
+  if (left === 1) return 'MAÑANA';
+  const [y, m, d] = date.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, d))
+    .toLocaleDateString('es-ES', { weekday: 'long', day: 'numeric', timeZone: 'UTC' })
+    .toUpperCase();
+}
+
+function planRow(item) {
+  const subject = subjectById(item.subjectId);
+  return el('div', { class: `row${item.done ? ' done' : ''}` },
+    el('button', {
+      class: 'btn btn-small', type: 'button', text: item.done ? '✅' : '⬜', 'aria-label': 'Completar bloque',
+      onclick: () => {
+        item.done = !item.done;
+        if (item.done && !item.rewarded) {
+          item.rewarded = true;
+          gainXp(10, 'plan cumplido');
+        }
+        afterMutation();
+      }
+    }),
+    el('div', { class: 'row-main' },
+      el('div', { class: 'row-title', text: item.text }),
+      el('div', { class: 'row-meta' },
+        subject ? el('span', { class: 'color-dot', style: `background:${subject.color};width:10px;height:10px;vertical-align:middle` }) : null,
+        ` ${item.minutes} min`
+      )
+    ),
+    el('button', {
+      class: 'btn btn-ghost btn-small', type: 'button', text: '🗑', 'aria-label': `Quitar ${item.text}`,
+      onclick: async () => {
+        if (await confirmDialog(`¿Quitar "${item.text}" del plan?`)) {
+          state.plan = state.plan.filter((x) => x.id !== item.id);
+          afterMutation();
+        }
+      }
+    })
+  );
+}
+
+function screenWeek() {
+  const days = planWindow();
+
+  const addForm = el('form', { class: 'stack', onsubmit: (e) => {
+    e.preventDefault();
+    const f = e.target.elements;
+    const text = f['p-text'].value.trim();
+    if (!text) return;
+    state.plan = state.plan || [];
+    state.plan.push({
+      id: uid(), date: f['p-date'].value, subjectId: f['p-subject'].value || null,
+      text, minutes: Number(f['p-min'].value) || 25, done: false, auto: false
+    });
+    afterMutation();
+  } },
+    fieldRow('Día', el('select', { name: 'p-date' },
+      ...days.map((d) => el('option', { value: d, text: `${dayLabel(d)} · ${fmtDate(d)}` }))
+    )),
+    el('div', { class: 'form-row' },
+      fieldRow('Asignatura', el('select', { name: 'p-subject' },
+        el('option', { value: '', text: '— general —' }),
+        ...state.subjects.map((s) => el('option', { value: s.id, text: s.name }))
+      )),
+      fieldRow('Minutos', el('input', { name: 'p-min', type: 'number', min: '5', max: '180', value: '25' }))
+    ),
+    fieldRow('Qué estudiar', el('input', { name: 'p-text', placeholder: 'Ej: Repasar Tema 3', required: true, maxlength: '80' })),
+    el('button', { class: 'btn btn-primary', type: 'submit', text: '＋ Añadir al plan' })
+  );
+
+  const sections = days.map((date) => {
+    const items = (state.plan || []).filter((p) => p.date === date);
+    return panel(null,
+      el('div', { class: 'panel-head' },
+        el('h2', { text: dayLabel(date) }),
+        el('span', { class: 'panel-sub', text: fmtDate(date) })
+      ),
+      ...items.map(planRow),
+      items.length ? null : el('p', { class: 'empty', text: 'Nada planificado' })
+    );
+  });
+
+  return [
+    panel('Plan de la semana', '🗓',
+      el('p', { class: 'panel-sub' },
+        'Qué estudiar cada día. El plan automático reparte tus misiones pendientes y los temas que faltan antes de cada examen.'),
+      el('div', { class: 'timer-actions', style: 'margin:10px 0' },
+        el('button', {
+          class: 'btn btn-primary', type: 'button', text: '✨ Generar plan automático',
+          onclick: async () => {
+            if (await confirmDialog('Se regenerarán los bloques automáticos con tus misiones pendientes, temas y exámenes. Los bloques manuales se conservan.', 'Generar')) {
+              const n = generatePlan(state);
+              if (!n) toast('No había misiones, temas ni exámenes que planificar', 'info');
+              afterMutation();
+            }
+          }
+        })
+      ),
+      addForm
+    ),
+    ...sections
+  ];
+}
+
+/* ---------- examen simulado ---------- */
+
+const quizRun = { questions: null, answers: [], idx: 0, picked: null, score: 0, subjectId: null, result: null };
+
+function quizSection() {
+  if (quizRun.questions) return quizQuestionSection();
+  if (quizRun.result) return quizResultSection();
+
+  const form = el('form', { class: 'stack', onsubmit: (e) => {
+    e.preventDefault();
+    const f = e.target.elements;
+    const subjectId = f['z-subject'].value || null;
+    const qs = buildQuiz(state, subjectId, Number(f['z-count'].value) || 10);
+    if (!qs) {
+      toast('❌ Necesitas al menos 4 tarjetas en esa selección (créalas en el Dojo)', 'bad');
+      return;
+    }
+    Object.assign(quizRun, { questions: qs, answers: [], idx: 0, picked: null, score: 0, subjectId, result: null });
+    render();
+  } },
+    fieldRow('Asignatura', el('select', { name: 'z-subject' },
+      el('option', { value: '', text: '— todas —' }),
+      ...state.subjects.map((s) => el('option', { value: s.id, text: s.name }))
+    )),
+    fieldRow('Número de preguntas', el('select', { name: 'z-count' },
+      el('option', { value: '5', text: '5 preguntas' }),
+      el('option', { value: '10', selected: true, text: '10 preguntas' }),
+      el('option', { value: '15', text: '15 preguntas' })
+    )),
+    el('button', { class: 'btn btn-danger', type: 'submit', text: '📝 Empezar examen' })
+  );
+
+  return panel('Modo examen', '📝',
+    el('p', { class: 'panel-sub' },
+      'Test tipo examen con tus tarjetas: elige la respuesta correcta entre 4 opciones. Las falladas vuelven al repaso de hoy en el Dojo.'),
+    form
+  );
+}
+
+function quizQuestionSection() {
+  const q = quizRun.questions[quizRun.idx];
+  const total = quizRun.questions.length;
+  return panel(`Pregunta ${quizRun.idx + 1} de ${total} · ✅ ${quizRun.score}`, '📝',
+    el('div', { class: 'flashcard' }, el('div', { text: q.front })),
+    el('div', { class: 'stack' },
+      ...q.options.map((opt) => {
+        let cls = 'btn';
+        let disabled = false;
+        if (quizRun.picked != null) {
+          disabled = true;
+          if (opt === q.correct) cls += ' g-good';
+          else if (opt === quizRun.picked) cls += ' g-again';
+        }
+        return el('button', {
+          class: cls, type: 'button', text: opt, disabled,
+          onclick: () => {
+            if (quizRun.picked != null) return;
+            quizRun.picked = opt;
+            quizRun.answers.push(opt);
+            if (opt === q.correct) quizRun.score += 1;
+            render();
+          }
+        });
+      })
+    ),
+    quizRun.picked != null
+      ? el('div', { class: 'timer-actions', style: 'margin-top:10px' },
+          el('button', {
+            class: 'btn btn-primary', type: 'button',
+            text: quizRun.idx + 1 < total ? 'Siguiente ▶' : 'Ver resultado 🏁',
+            onclick: () => {
+              quizRun.idx += 1;
+              quizRun.picked = null;
+              if (quizRun.idx >= total) finishQuiz();
+              else render();
+            }
+          })
+        )
+      : null
+  );
+}
+
+function finishQuiz() {
+  const total = quizRun.questions.length;
+  const failedIds = [];
+  quizRun.questions.forEach((q, i) => {
+    if (quizRun.answers[i] !== q.correct) failedIds.push(q.cardId);
+  });
+  for (const id of failedIds) {
+    const card = state.cards.find((c) => c.id === id);
+    if (card) gradeCard(card, 'again');
+  }
+  const xp = quizRun.score * 3;
+  state.quizzes = state.quizzes || [];
+  state.quizzes.push({ date: todayStr(), subjectId: quizRun.subjectId, score: quizRun.score, total });
+  quizRun.result = { score: quizRun.score, total, failed: failedIds.length, xp };
+  quizRun.questions = null;
+  quizRun.answers = [];
+  if (xp > 0) gainXp(xp, 'examen simulado');
+  afterMutation();
+}
+
+function quizResultSection() {
+  const r = quizRun.result;
+  const pct = Math.round((r.score / r.total) * 100);
+  const verdict = pct >= 80 ? '🏆 ¡Aprobado con honores!'
+    : pct >= 50 ? '⚔️ Aprobado, pero se puede afilar más'
+      : '💀 El jefe gana esta vez: repasa los fallos y repite';
+  return panel('Resultado del examen', '🏁',
+    el('div', { class: 'timer-display', text: `${r.score}/${r.total}` }),
+    el('p', { class: 'modal-text', style: 'text-align:center', text: `${verdict} (${pct}%) · +${r.xp} XP` }),
+    r.failed > 0
+      ? el('p', { class: 'panel-sub', style: 'text-align:center', text: `${r.failed} tarjeta(s) falladas programadas para hoy en el Dojo.` })
+      : null,
+    el('div', { class: 'timer-actions' },
+      el('button', { class: 'btn btn-primary', type: 'button', text: '🔁 Otro examen', onclick: () => { quizRun.result = null; render(); } })
+    )
+  );
+}
+
 /* ---------- ajustes ---------- */
 
 function openSettings() {
@@ -653,6 +887,34 @@ function openSettings() {
         }
       })
     ),
+    el('button', { class: 'btn', type: 'button', text: '📋 Copiar código de progreso', onclick: async () => {
+      const code = toProgressCode(exportJson(state));
+      try {
+        await navigator.clipboard.writeText(code);
+        toast('📋 Código copiado: pégalo en el otro dispositivo', 'good');
+      } catch {
+        modal('Código de progreso', el('textarea', { rows: '6', readonly: true, text: code }), []);
+      }
+    } }),
+    el('button', { class: 'btn', type: 'button', text: '📲 Pegar código de otro dispositivo', onclick: () => {
+      const ta = el('textarea', { rows: '6', placeholder: 'Pega aquí el código copiado en el otro dispositivo' });
+      modal('Transferir progreso', ta, [
+        { label: 'Cancelar', class: 'btn-ghost' },
+        { label: 'Importar', class: 'btn-primary', onClick: (close) => {
+          try {
+            state = importJson(fromProgressCode(ta.value));
+            ensureDaily(state);
+            pomoReset('work');
+            review.queue = [];
+            toast('📲 Progreso transferido', 'good');
+            close();
+            render();
+          } catch {
+            toast('❌ Código no válido', 'bad');
+          }
+        } }
+      ]);
+    } }),
     el('button', { class: 'btn btn-danger', type: 'button', text: '💣 Borrar todo el progreso', onclick: async () => {
       closeModal();
       if (await confirmDialog('Se borrará TODO (nivel, asignaturas, tarjetas, racha). Esta acción no se puede deshacer.', 'Borrar todo')) {
@@ -675,6 +937,7 @@ function openSettings() {
 
 const SCREENS = {
   dash: screenDash,
+  week: screenWeek,
   worlds: screenWorlds,
   quests: screenQuests,
   training: screenTraining,

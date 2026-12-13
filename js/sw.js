@@ -1,4 +1,4 @@
-const CACHE = 'estudio-quest-v1';
+const CACHE = 'estudio-quest-v2';
 const ASSETS = [
   './',
   './index.html',
@@ -8,6 +8,8 @@ const ASSETS = [
   './js/gamify.js',
   './js/ui.js',
   './js/app.js',
+  './js/planner.js',
+  './js/quiz.js',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/icon-maskable-512.png'
