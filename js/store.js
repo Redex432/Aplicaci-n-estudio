@@ -38,6 +38,8 @@ export function defaultState() {
     settings: { dailyGoalXp: 100, pomoWork: 25, pomoBreak: 5 },
     daily: { date: '', xp: 0, minutes: 0, cards: 0, tasks: 0, claimed: [] },
     history: {},
+    plan: [],
+    quizzes: [],
     subjects: [],
     tasks: [],
     exams: [],
@@ -94,4 +96,17 @@ export function importJson(text) {
   const state = merge(parsed, defaultState());
   save(state);
   return state;
+}
+
+export function toProgressCode(jsonText) {
+  const bytes = new TextEncoder().encode(jsonText);
+  let bin = '';
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+
+export function fromProgressCode(code) {
+  const bin = atob(code.trim());
+  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
 }

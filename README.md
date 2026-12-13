@@ -8,16 +8,17 @@ App de estudio (PWA) con estética píxel de videojuego retro, basada en método
 - **Gamificación**: XP, niveles, monedas, rachas diarias, misiones y logros (motivación y hábito).
 - **Planificación de exámenes** como "jefes finales" con cuenta atrás.
 
-Todo se guarda **en tu dispositivo** (localStorage). Sin cuentas, sin servidores. Puedes exportar/importar tu progreso como JSON desde Ajustes.
+Todo se guarda **en tu dispositivo** (localStorage). Sin cuentas, sin servidores. Para pasar el progreso entre dispositivos: **Ajustes → Copiar código de progreso** en uno y **Pegar código de otro dispositivo** en el otro (o exportar/importar JSON).
 
 ## Funciones
 
 | Zona | Qué hace |
 | --- | --- |
 | 🗺️ Aventura | Panel principal: héroe, XP, racha, misiones diarias y actividad de la semana |
+| 🗓️ Semana | Planificador: genera qué estudiar cada día (misiones pendientes + temas que faltan antes de cada examen) o añade bloques a mano |
 | 📚 Mundos | Asignaturas y temas; marca temas como aprendidos para conquistar el mundo |
 | ⚔️ Misiones | Tareas y deberes con fecha límite y recompensa de XP por dificultad |
-| 🧠 Entrenamiento | Pomodoro + Dojo de tarjetas (repetición espaciada) |
+| 🧠 Entrenar | Pomodoro + Dojo de tarjetas (repetición espaciada) + Modo examen (test con tus tarjetas; los fallos vuelven al repaso del día) |
 | 👹 Jefes | Exámenes con cuenta atrás |
 | 🏆 Logros | Insignias por hitos de estudio |
 
@@ -44,8 +45,10 @@ En Chrome/Edge (escritorio o Android): menú → "Instalar app". En iOS: Compart
 ```
 index.html            Punto de entrada
 css/styles.css        Estilo píxel (bordes NES, paleta PICO-8, fuente Press Start 2P)
-js/store.js           Estado + persistencia localStorage
-js/gamify.js          XP, niveles, rachas, misiones diarias, logros
+js/store.js           Estado + persistencia localStorage + código de progreso
+js/gamify.js          XP, niveles, rachas, misiones diarias, logros, SM-2
+js/planner.js         Planificador semanal automático
+js/quiz.js            Generador de exámenes tipo test
 js/ui.js              Helpers de UI (paneles, barras, modales, toasts)
 js/app.js             Router de pantallas y lógica de cada zona
 js/sw.js              Service worker (offline)
